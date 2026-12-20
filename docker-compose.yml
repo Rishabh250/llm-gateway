@@ -1,0 +1,15 @@
+services:
+  postgres:
+    container_name: llm-gateway-postgres
+    image: postgres:17
+    ports:
+      - "127.0.0.1:5441:5432"
+    environment:
+      POSTGRES_USER: gateway
+      POSTGRES_PASSWORD: gateway
+      POSTGRES_DB: llm_gateway
+    volumes:
+      - gateway-pg:/var/lib/postgresql/data
+
+volumes:
+  gateway-pg:
