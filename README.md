@@ -6,6 +6,8 @@ OpenAI-compatible HTTP gateway (NestJS) in front of Ollama. Clients call `/v1/*`
 
 Diagram: [docs/architecture.html](docs/architecture.html)
 
+![Architecture](docs/img/architecture.png)
+
 ```
 client --Bearer gw_key--> ApiKeyGuard (sha256 lookup, in-memory rate limit)
   --> GatewayController --> GatewayService
