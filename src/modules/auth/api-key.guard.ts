@@ -5,7 +5,7 @@ import { bearer } from './bearer.js';
 @Injectable()
 export class ApiKeyGuard implements CanActivate {
   // ponytail: in-memory sliding window, per instance. Move to Redis if the gateway runs >1 replica.
-  private readonly hits = new Map<string, number[]>();
+  private readonly hits = new Map<bigint, number[]>();
 
   constructor(private readonly keys: ApiKeysService) {}
 

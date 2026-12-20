@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
+import type { ApiKey } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import type { CreateApiKeyDto } from './api-keys.dto.js';
 
@@ -29,7 +30,7 @@ export class ApiKeysService {
   }
 
   async revoke(id: string) {
-    const r = await this.prisma.apiKey.updateMany({ where: { id }, data: { isActive: false } });
+    const r = await this.prisma.apiKey.updateMany({ where: { publicId: id }, data: { isActive: false } });
     if (!r.count) throw new NotFoundException('API key not found');
   }
 
@@ -41,8 +42,17 @@ export class ApiKeysService {
     return key;
   }
 
-  private view<T extends { keyHash: string }>(row: T) {
-    const { keyHash: _h, ...rest } = row;
-    return rest;
+  // Explicit mapping: the internal BigInt id and key hash never leave the service.
+  private view(r: ApiKey) {
+    return {
+      id: r.publicId,
+      name: r.name,
+      prefix: r.prefix,
+      isActive: r.isActive,
+      rateLimitPerMin: r.rateLimitPerMin,
+      allowedModels: r.allowedModels,
+      lastUsedAt: r.lastUsedAt,
+      createdAt: r.createdAt,
+    };
   }
 }

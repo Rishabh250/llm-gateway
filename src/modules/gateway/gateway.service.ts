@@ -105,8 +105,13 @@ export class GatewayService {
     let promptTokens = 0;
     let completionTokens = 0;
     try {
+      // Build the request and pull the first upstream chunk BEFORE yielding anything,
+      // so validation/upstream errors surface as a real HTTP status, not in-band.
+      const up = provider.chatStream(this.toRequest(dto, model), signal);
+      let next = await up.next();
       yield chunk({ role: 'assistant', content: '' }, null);
-      for await (const c of provider.chatStream(this.toRequest(dto, model), signal)) {
+      for (; !next.done; next = await up.next()) {
+        const c = next.value;
         if (c.delta) yield chunk({ content: c.delta }, null);
         if (c.done) {
           promptTokens = c.promptTokens ?? 0;

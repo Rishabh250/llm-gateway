@@ -8,22 +8,27 @@ datasource db {
 }
 
 model ApiKey {
-  id              String       @id @default(uuid())
+  id              BigInt       @id @default(autoincrement())
+  publicId        String       @unique @default(dbgenerated("uuidv7()")) @map("public_id") @db.Uuid
   name            String
-  keyHash         String       @unique
+  keyHash         String       @unique @map("key_hash")
   prefix          String
-  isActive        Boolean      @default(true)
-  rateLimitPerMin Int          @default(60)
+  isActive        Boolean      @default(true) @map("is_active")
+  rateLimitPerMin Int          @default(60) @map("rate_limit_per_min")
   // Empty = all models allowed. Entries are "provider/model" or "provider/*".
-  allowedModels   String[]     @default([])
-  createdAt       DateTime     @default(now())
-  lastUsedAt      DateTime?
+  allowedModels   String[]     @default([]) @map("allowed_models")
+  lastUsedAt      DateTime?    @map("last_used_at") @db.Timestamptz(6)
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   logs            RequestLog[]
+
+  @@map("api_key")
 }
 
 model RequestLog {
-  id               String   @id @default(uuid())
-  apiKeyId         String?
+  id               BigInt   @id @default(autoincrement())
+  publicId         String   @unique @default(dbgenerated("uuidv7()")) @map("public_id") @db.Uuid
+  apiKeyId         BigInt?  @map("api_key_id")
   apiKey           ApiKey?  @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
   endpoint         String
   provider         String
@@ -31,11 +36,13 @@ model RequestLog {
   stream           Boolean  @default(false)
   status           String // ok | error
   error            String?
-  promptTokens     Int      @default(0)
-  completionTokens Int      @default(0)
-  latencyMs        Int
-  createdAt        DateTime @default(now())
+  promptTokens     Int      @default(0) @map("prompt_tokens")
+  completionTokens Int      @default(0) @map("completion_tokens")
+  latencyMs        Int      @map("latency_ms")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@index([apiKeyId, createdAt])
   @@index([createdAt])
+  @@map("request_log")
 }

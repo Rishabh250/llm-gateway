@@ -38,3 +38,24 @@ describe('ollama mapper', () => {
     expect(b.options).toEqual({ temperature: 0, num_predict: 5 });
   });
 });
+
+describe('message content validation', () => {
+  it('accepts strings and valid parts; rejects the rest', async () => {
+    const { isValidContent } = await import('../src/modules/gateway/gateway.dto.js');
+    expect(isValidContent('hi')).toBe(true);
+    expect(isValidContent([{ type: 'text', text: 'a' }, { type: 'image_url', image_url: { url: 'u' } }])).toBe(true);
+    for (const bad of [123, null, {}, [{ type: 'audio' }], [{ type: 'text', text: 1 }], [{ type: 'image_url', image_url: 'u' }]]) {
+      expect(isValidContent(bad)).toBe(false);
+    }
+  });
+});
+
+describe('OllamaProvider upstream errors', () => {
+  it.each([[404, 404], [422, 400], [500, 502]])('maps upstream %i to %i', async (up, out) => {
+    const { OllamaProvider } = await import('../src/modules/providers/ollama.provider.js');
+    vi.stubGlobal('fetch', async () => new Response('secret upstream body', { status: up }));
+    const p = new OllamaProvider('local', 'http://x', undefined, 1000);
+    await expect(p.chat({ model: 'm', messages: [] })).rejects.toMatchObject({ status: out });
+    vi.unstubAllGlobals();
+  });
+});

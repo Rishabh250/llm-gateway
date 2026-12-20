@@ -1,126 +1,122 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# llm-gateway
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+OpenAI-compatible HTTP gateway (NestJS) in front of Ollama. Clients call `/v1/*` with a gateway-issued API key; the gateway routes each request to a local Ollama or to Ollama Cloud based on a model-name prefix, enforces per-key rate limits and model allow-lists, and logs usage to PostgreSQL. A small admin API manages keys and reports usage.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+## System architecture
 
-## Description
+Diagram: [docs/architecture.html](docs/architecture.html)
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
-
-## Project setup
-
-```bash
-$ npm install
+```
+client --Bearer gw_key--> ApiKeyGuard (sha256 lookup, in-memory rate limit)
+  --> GatewayController --> GatewayService
+        --> ProviderRegistry (local/ | cloud/ prefix, allowed_models check)
+        --> OllamaProvider --> Ollama local (:11434) | Ollama Cloud
+        --> request_log insert (async, never fails the request) --> PostgreSQL
+admin UI --Bearer ADMIN_TOKEN--> AdminGuard --> api-keys / usage / providers
 ```
 
-## Compile and run the project
+- Model `cloud/gpt-oss:120b` goes to the `cloud` provider, `local/x` or an unprefixed name goes to `DEFAULT_PROVIDER`. `cloud` is only registered when `OLLAMA_CLOUD_API_KEY` is set.
+- Streaming chat: the first upstream chunk is read before response headers are sent (so errors get a real HTTP status), Ollama NDJSON is converted to SSE `chat.completion.chunk` events ending in `data: [DONE]`; client disconnect aborts the upstream call.
+- Rate limiting is an in-memory sliding window per instance (not shared across replicas).
 
-```bash
-# development
-$ npm run start
+## Tech stack
 
-# watch mode
-$ npm run start:dev
+NestJS 12 (Express), TypeScript, Prisma 6 + PostgreSQL, class-validator / class-transformer, @nestjs/config, Vitest, oxlint, Prettier. ESM (`"type": "module"`).
 
-# production mode
-$ npm run start:prod
+## Folder structure
+
+```
+src/
+  main.ts                    bootstrap (CORS, ValidationPipe, 20mb JSON body)
+  app.module.ts              ConfigModule (env/<APP_ENV>/app.env) + modules
+  common/all-exceptions.filter.ts
+  prisma/                    PrismaService / PrismaModule
+  modules/
+    auth/                    ApiKeyGuard, AdminGuard, bearer parser
+    gateway/                 controller, service, DTOs (/v1/*, /health, /admin/providers)
+    providers/               ProviderRegistry, OllamaProvider, mapper, model-route
+    api-keys/                admin key CRUD
+    usage/                   admin usage summary
+prisma/schema/               schema.prisma + migrations
+test/routing.spec.ts         unit tests (routing, allow-list, Ollama mapping)
+env/example.env              env var template
+docs/architecture.html       architecture diagram
 ```
 
-## Run tests
+## Data model
+
+Source: `prisma/schema/schema.prisma` (PostgreSQL; ids default to `uuidv7()` for `public_id`).
+
+**api_key**
+| column | type | notes |
+|---|---|---|
+| id | bigint PK | autoincrement, internal |
+| public_id | uuid, unique | exposed as key `id` |
+| name | text | |
+| key_hash | text, unique | sha256 of plaintext key |
+| prefix | text | first 8 chars of the key |
+| is_active | boolean | default true |
+| rate_limit_per_min | int | default 60 |
+| allowed_models | text[] | empty = all; `provider/model` or `provider/*` |
+| last_used_at | timestamptz? | |
+| created_at, updated_at | timestamptz | |
+
+**request_log**
+| column | type | notes |
+|---|---|---|
+| id | bigint PK | |
+| public_id | uuid, unique | |
+| api_key_id | bigint? FK -> api_key.id | ON DELETE SET NULL |
+| endpoint | text | `chat` or `embeddings` |
+| provider, model | text | |
+| stream | boolean | default false |
+| status | text | `ok` / `error` |
+| error | text? | truncated to 500 chars |
+| prompt_tokens, completion_tokens | int | default 0 |
+| latency_ms | int | |
+| created_at, updated_at | timestamptz | |
+
+Indexes: `(api_key_id, created_at)`, `(created_at)`.
+
+## API
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | /health | none | liveness |
+| POST | /v1/chat/completions | API key | chat, `stream: true` gives SSE |
+| POST | /v1/embeddings | API key | embeddings |
+| GET | /v1/models | API key | models as `provider/model` from all providers |
+| GET | /admin/providers | admin token | provider reachability, latency, model count |
+| POST | /admin/keys | admin token | create key (plaintext returned once) |
+| GET | /admin/keys | admin token | list keys |
+| DELETE | /admin/keys/:id | admin token | revoke (sets `is_active=false`), 204 |
+| GET | /admin/usage?days=N | admin token | usage summary, N clamped 1..90 (default 7) |
+
+Both auth types are `Authorization: Bearer <token>`. API keys look like `gw_...`.
+
+## Environment variables
+
+From `env/example.env` and code (names only). Loaded from `env/<APP_ENV>/app.env`; `APP_ENV` defaults to `local`.
+
+`PORT`, `DATABASE_URL` (required), `ADMIN_TOKEN` (required), `FRONTEND_ORIGIN` (comma-separated CORS origins), `DEFAULT_PROVIDER`, `OLLAMA_LOCAL_URL`, `OLLAMA_CLOUD_URL`, `OLLAMA_CLOUD_API_KEY`, `REQUEST_TIMEOUT_MS`, `APP_ENV`.
+
+## Run, test, build
 
 ```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+npm install
+cp env/example.env env/local/app.env   # then fill in values
+npm run prisma:generate
+npm run prisma:migrate                 # dev migrate using env/local/app.env
+npm run start:dev                      # watch mode
+npm run build && npm run start:prod
+npm test                               # vitest unit tests
+npm run test:e2e                       # uses vitest.config.e2e.ts
+npm run lint
 ```
 
-## Deployment
+## Ports
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
-
-```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
-```
-
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
-
-## Observability
-
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
-
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
-
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
-
-This project is already instrumented. To connect it, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
-
-```bash
-$ npx @nestjs/observe link
-```
-
-It writes the app key and secret into `.env` and makes every `nest start` script (`start`, `start:dev`, `start:debug`) load it. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
-
-Or do it by hand: create an application and an API key at [observe.nestjs.com](https://observe.nestjs.com), and set the pair as `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment the app runs in.
-
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+- Gateway: 3100 (`PORT`)
+- Ollama local default: 11434
+- PostgreSQL default in the example URL: 5432
+- Expected frontend origin: 5173

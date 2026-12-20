@@ -33,7 +33,20 @@ export class UsageService {
       totalTokens: models.reduce((n, m) => n + m.promptTokens + m.completionTokens, 0),
       errors,
       models,
-      recent,
+      recent: recent.map((r) => ({
+        id: r.publicId,
+        endpoint: r.endpoint,
+        provider: r.provider,
+        model: r.model,
+        stream: r.stream,
+        status: r.status,
+        error: r.error,
+        promptTokens: r.promptTokens,
+        completionTokens: r.completionTokens,
+        latencyMs: r.latencyMs,
+        createdAt: r.createdAt,
+        apiKey: r.apiKey,
+      })),
     };
   }
 }

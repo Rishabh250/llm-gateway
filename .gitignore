@@ -2,3 +2,17 @@ node_modules
 dist
 env/*/app.env
 .DS_Store
+
+# local tooling / generated
+.code-review-graph/
+.vite/
+*.tsbuildinfo
+.playwright-mcp/
+docs/*.finalize*.json
+docs/*.browser-check.json
+docs/*.delivery*.json
+report.md
+.env
+.env.*
+env/*/app.env
+!env/example.env

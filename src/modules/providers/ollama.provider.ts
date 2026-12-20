@@ -1,4 +1,4 @@
-import { BadGatewayException, ServiceUnavailableException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, NotFoundException } from '@nestjs/common';
 import { finishReason, toOllamaChatBody } from './ollama.mapper.js';
 import type {
   LlmProvider,
@@ -39,9 +39,14 @@ export class OllamaProvider implements LlmProvider {
         signal: AbortSignal.any(signals),
       });
     } catch (e) {
-      throw new ServiceUnavailableException(`${this.name} provider unreachable: ${(e as Error).message}`);
+      throw new BadGatewayException(`${this.name} provider unreachable`);
     }
-    if (!res.ok) throw new BadGatewayException(`${this.name} provider ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    if (!res.ok) {
+      await res.body?.cancel(); // never echo upstream bodies
+      if (res.status === 404) throw new NotFoundException('Model not found');
+      if (res.status >= 400 && res.status < 500) throw new BadRequestException(`${this.name} provider rejected the request`);
+      throw new BadGatewayException(`${this.name} provider error`);
+    }
     return res;
   }
 

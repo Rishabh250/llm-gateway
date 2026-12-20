@@ -22,8 +22,7 @@
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "dotenv -e env/local/app.env -- prisma migrate dev",
-    "prisma:deploy": "dotenv -e env/local/app.env -- prisma migrate deploy",
-    "db:up": "docker compose up -d"
+    "prisma:deploy": "dotenv -e env/local/app.env -- prisma migrate deploy"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
